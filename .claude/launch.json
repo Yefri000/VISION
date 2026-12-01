@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "vision-api",
+      "runtimeExecutable": "D:/VISION/backend/.venv/Scripts/uvicorn.exe",
+      "runtimeArgs": ["vision.entrypoints.api:app", "--host", "127.0.0.1", "--port", "8000", "--app-dir", "D:/VISION/backend/src", "--env-file", "D:/VISION/backend/.env"],
+      "cwd": "D:/VISION/backend",
+      "port": 8000
+    },
+    {
+      "name": "vision-web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--prefix", "D:/VISION/apps/web"],
+      "port": 5173
+    }
+  ]
+}
