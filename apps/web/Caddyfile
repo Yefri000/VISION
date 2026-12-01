@@ -1,0 +1,35 @@
+# Proxy HTTPS de VISION. El certificado:
+#  - Producción: el de la CA institucional, montado en /certs (descomenta la línea `tls /certs/...`).
+#  - Mientras tanto: `tls internal` (Caddy crea su propia CA; instala su raíz en los clientes).
+{
+	admin off
+}
+
+{$VISION_HOST} {
+	tls internal
+	# tls /certs/vision-server.crt /certs/vision-server.key
+
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-7LHc8R84uM0oinwMmpzhTFKBUcuEFfE+QIwIJFVSTG0='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' wss:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		-Server
+	}
+
+	# Transmisión MJPEG: sin búfer para que las imágenes lleguen en vivo.
+	@stream path_regexp ^/api/cameras/[^/]+/stream$
+	reverse_proxy @stream api:8000 {
+		flush_interval -1
+	}
+
+	reverse_proxy /api/* api:8000
+
+	root * /srv/web
+	try_files {path} /index.html
+	file_server
+}

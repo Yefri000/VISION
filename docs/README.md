@@ -17,19 +17,37 @@ Sistema web de control de acceso con reconocimiento facial para la Escuela Milit
 
 ## 0. Registro de implementación
 
-**Fase 1 — implementada y probada (1 dic 2026).** 29 pruebas de backend contra PostgreSQL real, 11 de frontend y recorrido manual en navegador (login fallido ×3, bloqueo validado en servidor tras recargar, acceso correcto, cambio obligatorio de contraseña, creación y desactivación de usuarios, tema claro/oscuro, móvil).
+**Fases 1 a 7 implementadas (1 dic 2026).** 53 pruebas de backend contra PostgreSQL real, 11 de frontend y verificación manual en navegador.
+
+| Fase | Entregado | Verificado |
+|---|---|---|
+| 1 | Login animado, sesiones, límite de intentos, auditoría, usuarios y roles | Pruebas + navegador |
+| 2 | Dashboard con datos reales, personas (documento cifrado), residentes, unidades y grupos | Pruebas + navegador |
+| 3 | Servicio de visión: YuNet + SFace, seguimiento, calidad, votación por varios fotogramas, referencias faciales | Pruebas + cámara web real: rostro desconocido y luego identificado en vivo |
+| 4 | Puntos de acceso, línea virtual, movimientos automáticos y manuales, antiduplicado, presencia, visitantes y autorizaciones | Pruebas (cruce, acercarse y retirarse, dos rostros, visitas) |
+| 5 | Alertas con atención e historial, cámaras (prueba de conexión, editor de línea), monitoreo en vivo y eventos en tiempo real | Pruebas + navegador |
+| 6 | Reportes PDF/Excel/CSV, visor y verificación de auditoría, retención diaria de 3 meses con cola de archivos y huérfanos, configuración | Pruebas (vencimiento por calendario, borrado de archivos) + navegador |
+| 7 | Modo producción con HTTPS, Docker Compose, Caddy con CSP, respaldo y restauración, firewall, servicios de Windows, documentación | HTTPS por IP de red local en este equipo |
+
+**Pendiente de verificar fuera de este entorno:** acceso desde otra computadora física de la red EMI, cruce de línea con personas caminando frente a una cámara instalada, despliegue con Docker en un servidor Linux (no hay Docker en este equipo), carga con el número real de cámaras.
 
 Decisiones tomadas al implementar (revisables):
 
 | Tema | Decisión | Motivo |
 |---|---|---|
-| D-15 / D-16 | Se aplicó la propuesta: Instrument Sans y **un solo ojo** | El diseño se aprobó sin cambios; ambas son fáciles de revertir |
-| D-04 | Recuperación solo por administrador (contraseña temporal de un uso + cierre de sesiones). La pantalla "¿Olvidaste tu contraseña?" explica ese procedimiento | No hay SMTP confirmado; no se simula un envío de correo |
-| D-14 | Desafío de prueba de trabajo autoalojado, 16 bits, exigido solo tras 10 fallos a una cuenta desde varias IP en 15 min | Encarece ataques sin bloquear la cuenta de la víctima |
-| D-12 / D-13 | Valores por defecto configurables en `backend/.env` | Pendientes de aprobación institucional |
-| Entorno de desarrollo | PostgreSQL 17 nativo (winget) y Python 3.11 local en lugar de Docker y 3.12 | Docker no está instalado; 3.11 es suficiente para la fase 1. La versión de Python se fijará en la fase 3 (visión) y en los contenedores de producción |
-| Eliminación de usuarios | Anonimiza la cuenta y la inhabilita para siempre; la auditoría conserva el usuario original | Compatible con la trazabilidad exigida |
-| Navegación | La barra lateral solo muestra módulos implementados y permitidos; Inicio indica en qué fase llega cada módulo | Ningún botón sin funcionalidad real |
+| D-15 / D-16 | Instrument Sans y **un solo ojo** | Propuesta aprobada sin cambios |
+| D-04 | Recuperación solo por administrador | No hay SMTP confirmado; no se simula el correo |
+| D-14 | Desafío de prueba de trabajo de 16 bits tras 10 fallos a una cuenta desde varias IP | Frena ataques sin bloquear a la víctima |
+| D-12 / D-13 / umbrales | Valores configurables desde la interfaz | Pendientes de calibración y aprobación |
+| Galería facial | Comparación en memoria (NumPy) en lugar de pgvector | pgvector no está disponible para PostgreSQL en Windows sin compilar; con cientos o pocos miles de personas la comparación en memoria es instantánea |
+| Video en vivo | MJPEG anotado servido por la API en lugar de WebRTC/MediaMTX | Un componente menos; suficiente en red local. MediaMTX queda como mejora si se necesitan muchas cámaras simultáneas |
+| Redis | No se usa; eventos por `LISTEN/NOTIFY` de PostgreSQL | Menos piezas que operar |
+| Foto de referencia | También desde una cámara de VISION (p. ej. en la puerta), además de la cámara del equipo o un archivo | Registro práctico en el punto de acceso |
+| Coincidencia incierta al cruzar | Se registra el movimiento "sin evaluar" con revisión pendiente y alerta; al confirmar se evalúa la autorización | La identificación no es autorización; un humano decide |
+| Desconocido | Alerta solo cuando intenta **ingresar** (cruza la línea hacia adentro); si solo pasa frente a la cámara queda como evento | Evita saturar de alertas |
+| Antiduplicado | Un intento denegado no bloquea un ingreso autorizado posterior | Caso real: visitante sin autorización que la obtiene minutos después |
+| Votos de identidad | Ventana móvil de 8 muestras | La identidad se actualiza si la persona sigue en cuadro o cambia la galería |
+| Entorno de desarrollo | PostgreSQL 17 nativo, Python 3.11 | Docker no instalado; las imágenes de producción usan Python 3.12 |
 
 ## 1. Situación inicial del proyecto
 

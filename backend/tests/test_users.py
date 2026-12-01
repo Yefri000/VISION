@@ -26,13 +26,25 @@ async def role_id(c, code: str) -> str:
     return next(r["id"] for r in roles if r["code"] == code)
 
 
+def all_routes(routes):
+    """Aplana los routers incluidos (FastAPI 0.165 los agrupa en `_IncludedRouter`)."""
+    for r in routes:
+        if hasattr(r, "original_router"):
+            yield from all_routes(r.original_router.routes)
+        else:
+            yield r
+
+
 def test_todo_endpoint_declara_permiso(app):
     """Un endpoint nuevo sin permiso declarado hace fallar esta prueba."""
-    for route in app.routes:
+    checked = 0
+    for route in all_routes(app.routes):
         if not isinstance(route, APIRoute) or route.path in PUBLIC | SESSION_ONLY:
             continue
+        checked += 1
         deps = [d.call for d in route.dependant.dependencies]
         assert any(hasattr(d, "required_permissions") for d in deps), f"{route.path} sin permiso"
+    assert checked > 50, "la prueba no encontró los endpoints"
 
 
 @pytest.mark.parametrize("role", list(ROLES))

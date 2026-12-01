@@ -25,6 +25,8 @@ if not TEST_URL:
     pytest.exit("Define VISION_TEST_DATABASE_URL (ver backend/.env.example)", returncode=2)
 os.environ["VISION_DATABASE_URL"] = TEST_URL
 os.environ.setdefault("VISION_SECRET_KEY", env.get("VISION_SECRET_KEY", "x" * 48))
+os.environ.setdefault("VISION_DATA_KEY", env.get("VISION_DATA_KEY", "A" * 43 + "="))
+os.environ["VISION_DATA_DIR"] = str(ROOT / ".test-data")
 
 import httpx  # noqa: E402
 from sqlalchemy import select, text  # noqa: E402

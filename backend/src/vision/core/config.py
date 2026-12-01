@@ -36,6 +36,18 @@ class Settings(BaseSettings):
     allowed_origins: list[str] = ["https://localhost:5173", "http://localhost:5173"]
     trust_proxy_headers: bool = False
 
+    # Datos sensibles y archivos privados
+    data_key: str = Field(min_length=40)  # base64 urlsafe de 32 bytes (AES-256-GCM)
+    data_dir: str = "data"
+    models_dir: str = "models"
+    timezone: str = "America/La_Paz"
+
+    # Servicio de visión (proceso aparte)
+    worker_reload_seconds: int = 10
+
+    # Despliegue sin proxy (p. ej. servidor Windows): la API sirve también el frontend compilado.
+    web_dist: str | None = None
+
 
 @lru_cache
 def get_settings() -> Settings:

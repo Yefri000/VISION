@@ -4,15 +4,44 @@
     {
       "name": "vision-api",
       "runtimeExecutable": "D:/VISION/backend/.venv/Scripts/uvicorn.exe",
-      "runtimeArgs": ["vision.entrypoints.api:app", "--host", "127.0.0.1", "--port", "8000", "--app-dir", "D:/VISION/backend/src", "--env-file", "D:/VISION/backend/.env"],
+      "runtimeArgs": [
+        "vision.entrypoints.api:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8000",
+        "--app-dir",
+        "D:/VISION/backend/src",
+        "--env-file",
+        "D:/VISION/backend/.env"
+      ],
       "cwd": "D:/VISION/backend",
       "port": 8000
     },
     {
       "name": "vision-web",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--prefix", "D:/VISION/apps/web"],
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--prefix",
+        "D:/VISION/apps/web"
+      ],
       "port": 5173
+    },
+    {
+      "name": "vision-worker",
+      "runtimeExecutable": "D:/VISION/backend/.venv/Scripts/vision-worker.exe",
+      "runtimeArgs": [],
+      "cwd": "D:/VISION/backend",
+      "port": 0
+    },
+    {
+      "name": "vision-maintenance",
+      "runtimeExecutable": "D:/VISION/backend/.venv/Scripts/vision-maintenance.exe",
+      "runtimeArgs": [],
+      "cwd": "D:/VISION/backend",
+      "port": 0
     }
   ]
 }

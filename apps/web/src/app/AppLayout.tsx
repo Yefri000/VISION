@@ -3,7 +3,7 @@ import {
   Camera,
   FileBarChart,
   Footprints,
-  Home,
+  DoorOpen,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -29,25 +29,21 @@ import { useCan, useSession, useSetSession } from '@/features/auth/session'
 
 type NavItem = { to: string; label: string; icon: LucideIcon; perm: string | null; ready: boolean }
 
-/**
- * Navegación completa (docs/README, sección 21). Solo se muestran los módulos que el usuario puede usar
- * y que ya están implementados; el resto aparece cuando su fase se entrega.
- */
+/** Navegación completa (sección 21 del requerimiento). Solo se muestran los módulos permitidos al usuario. */
 export const NAV: NavItem[] = [
-  { to: '/', label: 'Inicio', icon: Home, perm: null, ready: true },
-  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, perm: 'dashboard.view', ready: false },
-  { to: '/monitoreo', label: 'Monitoreo', icon: MonitorPlay, perm: 'monitoring.view', ready: false },
-  { to: '/reconocimiento', label: 'Reconocimiento facial', icon: ScanFace, perm: 'recognition.view', ready: false },
-  { to: '/personas', label: 'Personas', icon: UserRound, perm: 'persons.view', ready: false },
-  { to: '/residentes', label: 'Residentes', icon: UsersRound, perm: 'residents.view', ready: false },
-  { to: '/movimientos', label: 'Movimientos', icon: Footprints, perm: 'movements.view', ready: false },
-  { to: '/alertas', label: 'Alertas', icon: Bell, perm: 'alerts.view', ready: false },
-  { to: '/camaras', label: 'Cámaras', icon: Camera, perm: 'cameras.view', ready: false },
-  { to: '/visitantes', label: 'Visitantes', icon: UsersRound, perm: 'visitors.view', ready: false },
-  { to: '/reportes', label: 'Reportes', icon: FileBarChart, perm: 'reports.view', ready: false },
+  { to: '/', label: 'Dashboard', icon: LayoutDashboard, perm: 'dashboard.view', ready: true },
+  { to: '/monitoreo', label: 'Monitoreo', icon: MonitorPlay, perm: 'monitoring.view', ready: true },
+  { to: '/reconocimiento', label: 'Reconocimiento facial', icon: ScanFace, perm: 'recognition.view', ready: true },
+  { to: '/personas', label: 'Personas', icon: UserRound, perm: 'persons.view', ready: true },
+  { to: '/residentes', label: 'Residentes', icon: UsersRound, perm: 'residents.view', ready: true },
+  { to: '/movimientos', label: 'Movimientos', icon: Footprints, perm: 'movements.view', ready: true },
+  { to: '/alertas', label: 'Alertas', icon: Bell, perm: 'alerts.view', ready: true },
+  { to: '/camaras', label: 'Cámaras', icon: Camera, perm: 'cameras.view', ready: true },
+  { to: '/visitantes', label: 'Visitantes', icon: DoorOpen, perm: 'visitors.view', ready: true },
+  { to: '/reportes', label: 'Reportes', icon: FileBarChart, perm: 'reports.view', ready: true },
   { to: '/usuarios', label: 'Usuarios y roles', icon: Users, perm: 'users.view', ready: true },
-  { to: '/auditoria', label: 'Auditoría', icon: ScrollText, perm: 'audit.view', ready: false },
-  { to: '/configuracion', label: 'Configuración', icon: Settings, perm: 'settings.view', ready: false },
+  { to: '/auditoria', label: 'Auditoría', icon: ScrollText, perm: 'audit.view', ready: true },
+  { to: '/configuracion', label: 'Configuración', icon: Settings, perm: 'settings.view', ready: true },
 ]
 
 export function useLogout() {
@@ -81,7 +77,7 @@ export function AppLayout() {
         <VisionEye state="neutral" size={40} className="w-10" />
         <Wordmark className="text-[0.95rem] text-text" />
       </div>
-      <ul className="flex flex-1 flex-col gap-0.5 px-3">
+      <ul className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-3">
         {items.map(({ to, label, icon: Icon }) => (
           <li key={to}>
             <NavLink
@@ -102,10 +98,10 @@ export function AppLayout() {
       </ul>
       <div className="border-t border-line p-3">
         <div className="flex items-center gap-2 px-2 py-1.5">
-          <div className="min-w-0 flex-1">
+          <NavLink to="/cuenta" className="min-w-0 flex-1 rounded-control px-1 py-0.5 hover:bg-surface-2" title="Mi cuenta">
             <p className="truncate text-sm font-medium">{me.user.full_name}</p>
             <p className="truncate text-xs text-muted">{me.user.role.name}</p>
-          </div>
+          </NavLink>
           <ThemeToggle />
           <button
             type="button"

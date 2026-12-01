@@ -1,30 +1,11 @@
 import { KeyRound } from 'lucide-react'
 import { Link } from 'react-router'
-import { NAV } from '@/app/AppLayout'
-import { useCan, useSession } from '@/features/auth/session'
+import { useSession } from '@/features/auth/session'
 import { formatDateTime } from '@/lib/format'
-
-/** Fase en la que se entrega cada módulo (docs/06-plan-pruebas.md). */
-const PHASE: Record<string, number> = {
-  '/dashboard': 2,
-  '/personas': 2,
-  '/residentes': 2,
-  '/reconocimiento': 3,
-  '/movimientos': 4,
-  '/alertas': 5,
-  '/camaras': 5,
-  '/monitoreo': 5,
-  '/visitantes': 4,
-  '/reportes': 6,
-  '/auditoria': 6,
-  '/configuracion': 6,
-}
 
 export function HomePage() {
   const { data: me } = useSession()
-  const can = useCan()
   if (!me) return null
-  const modules = NAV.filter((n) => n.perm !== null && can(n.perm))
   const firstName = me.user.full_name.split(' ')[0]
 
   return (
@@ -55,28 +36,6 @@ export function HomePage() {
         </dl>
       </section>
 
-      <section aria-labelledby="modulos" className="mt-8">
-        <h2 id="modulos" className="font-semibold">
-          Módulos a los que tienes acceso
-        </h2>
-        <ul className="mt-3 divide-y divide-line rounded-panel border border-line bg-surface">
-          {modules.map(({ to, label, icon: Icon, ready }) => (
-            <li key={to} className="flex items-center gap-3 px-5 py-3 text-sm">
-              <Icon className="size-4 text-muted" aria-hidden />
-              {ready ? (
-                <Link to={to} className="font-medium hover:text-accent">
-                  {label}
-                </Link>
-              ) : (
-                <span>{label}</span>
-              )}
-              <span className="ml-auto text-xs text-muted">
-                {ready ? 'Disponible' : `Se habilita en la fase ${PHASE[to] ?? '—'}`}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
     </div>
   )
 }

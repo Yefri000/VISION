@@ -46,7 +46,8 @@ export async function api<T>(path: string, { method = 'GET', body, params }: Opt
     if (s) url += `?${s}`
   }
   const headers: Record<string, string> = { Accept: 'application/json' }
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const isForm = body instanceof FormData
+  if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json'
   if (method !== 'GET' && csrfToken) headers['X-CSRF-Token'] = csrfToken
 
   let res: Response
@@ -54,7 +55,7 @@ export async function api<T>(path: string, { method = 'GET', body, params }: Opt
     res = await fetch(url, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
       credentials: 'same-origin',
     })
   } catch {

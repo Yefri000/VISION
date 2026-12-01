@@ -5,9 +5,11 @@ El diseño completo está en [docs/](docs/README.md).
 
 ## Estado
 
-Fase 1 implementada: inicio de sesión animado, autenticación contra PostgreSQL, límite de intentos validado en
-el servidor, sesiones con cookie HttpOnly + CSRF, auditoría encadenada e inmutable, y administración de usuarios,
-roles y excepciones de permisos.
+Fases 1 a 7 implementadas: login animado, autenticación y roles, personas y residentes, reconocimiento facial
+automático con seguimiento y línea virtual, movimientos, visitantes, alertas en tiempo real, cámaras y monitoreo,
+reportes, auditoría, retención de tres meses y despliegue. Detalle y pendientes en [docs/README.md](docs/README.md).
+
+Documentación: [despliegue](docs/despliegue.md), [operación](docs/operacion.md), [manual de uso](docs/manual-usuario.md).
 
 ## Desarrollo local (Windows)
 
@@ -27,6 +29,17 @@ Requisitos: PostgreSQL 17, Python 3.11+ y Node 24.
    ```
 
    `create-admin` muestra una contraseña temporal una sola vez; al entrar se pide cambiarla.
+
+   En otras dos terminales, el servicio de visión y el de mantenimiento (necesitan los modelos en `backend\models`,
+   ver [docs/despliegue.md](docs/despliegue.md)):
+
+   ```powershell
+   backend\.venv\Scriptsision-worker.exe
+   ```
+
+   ```powershell
+   backend\.venv\Scriptsision-maintenance.exe
+   ```
 
 2. Frontend
 
@@ -58,3 +71,5 @@ ejecución.
 | `vision seed` | Sincroniza el catálogo de permisos y la matriz de roles |
 | `vision create-admin` | Crea un administrador con contraseña temporal |
 | `vision verify-audit` | Verifica la integridad de la cadena de auditoría |
+| `vision retention-now` | Ejecuta la depuración de 3 meses (p. ej. tras restaurar un respaldo) |
+| `vision make-cert NOMBRE…` | Crea una CA interna y un certificado HTTPS para la red local |

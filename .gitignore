@@ -22,3 +22,8 @@ test-results/
 # Runtime data
 data/
 *.log
+
+# Modelos de visión (se descargan aparte, ver docs/despliegue.md)
+backend/models/*.onnx
+.test-data/
+certs/

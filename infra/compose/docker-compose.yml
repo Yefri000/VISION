@@ -1,0 +1,79 @@
+# VISION en un servidor Linux (Ubuntu Server 24.04 LTS) con Docker.
+# Solo el contenedor `web` publica puertos (80/443). PostgreSQL queda en la red interna.
+name: vision
+
+x-backend: &backend
+  build: ../../backend
+  image: vision-backend:local
+  env_file: .env
+  environment:
+    VISION_DATABASE_URL: postgresql+asyncpg://vision:${POSTGRES_PASSWORD}@db:5432/vision
+    VISION_TRUST_PROXY_HEADERS: "true"
+    VISION_ALLOWED_ORIGINS: '["https://${VISION_HOST}"]'
+  volumes:
+    - vision-data:/srv/vision/data
+    - ../../backend/models:/app/models:ro
+  depends_on:
+    db:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: vision
+      POSTGRES_USER: vision
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vision -d vision"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: ["sh", "-c", "alembic upgrade head && vision seed"]
+    restart: "no"
+
+  api:
+    <<: *backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *backend
+    command: ["vision-worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # Cámara USB conectada al servidor (opcional):
+    # devices: ["/dev/video0:/dev/video0"]
+
+  maintenance:
+    <<: *backend
+    command: ["vision-maintenance"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build: ../../apps/web
+    environment:
+      VISION_HOST: ${VISION_HOST}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+      # - ./certs:/certs:ro   # certificado de la CA institucional
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  pg-data:
+  vision-data:
+  caddy-data:
