@@ -11,6 +11,12 @@ reportes, auditoría, retención de tres meses y despliegue. Detalle y pendiente
 
 Documentación: [despliegue](docs/despliegue.md), [operación](docs/operacion.md), [manual de uso](docs/manual-usuario.md).
 
+## Usar VISION en esta PC
+
+- **Iniciar:** doble clic en `Iniciar VISION.cmd`. Arranca todo en segundo plano y abre http://localhost:8000.
+- **Detener:** doble clic en `Detener VISION.cmd` (libera también la cámara web).
+- Registros de cada proceso: `backend\logs\`.
+
 ## Desarrollo local (Windows)
 
 Requisitos: PostgreSQL 17, Python 3.11+ y Node 24.

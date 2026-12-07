@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
 import { SelectField, TextField } from '@/components/ui/Field'
 import { useCan } from '@/features/auth/session'
+import { DeleteButton } from '@/features/residents/ResidentsPage'
+import { ConfirmDialog } from '@/features/users/dialogs'
 import { api, ApiError } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 import { CAMERA_KIND, CAMERA_STATUS } from '@/lib/labels'
@@ -25,6 +27,7 @@ export function CamerasPage() {
   const [pointForm, setPointForm] = useState<AccessPoint | 'new' | null>(null)
   const [camForm, setCamForm] = useState<Camera | 'new' | null>(null)
   const [testing, setTesting] = useState('')
+  const [removing, setRemoving] = useState<{ kind: 'point' | 'camera'; id: string; name: string } | null>(null)
   const manage = can('cameras.manage')
   const refresh = () => ['access-points', 'cameras', 'access-point-options'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }))
 
@@ -32,7 +35,7 @@ export function CamerasPage() {
     <div className="mx-auto max-w-6xl">
       <PageHeader
         title="Cámaras"
-        description="Puntos de acceso y cámaras. Cada cámara tiene una línea virtual: solo cruzarla registra una entrada o salida."
+        description="Puntos de acceso y cámaras. Cada cámara registra al cruzar su línea virtual o al detectar el rostro, según su modo."
         actions={manage && (
           <>
             <Button variant="secondary" onClick={() => setPointForm('new')}><Plus className="size-4" />Punto de acceso</Button>
@@ -70,6 +73,7 @@ export function CamerasPage() {
             <dl className="grid grid-cols-2 gap-3 border-t border-line px-5 py-3 text-sm">
               <div><dt className="text-muted">Última imagen</dt><dd className="tabular">{formatDateTime(c.last_seen_at)}</dd></div>
               <div><dt className="text-muted">Procesamiento</dt><dd className="tabular">{c.processing_fps} fotogramas/s</dd></div>
+              <div><dt className="text-muted">Registro</dt><dd>{c.trigger_mode === 'detection' ? 'Al detectar el rostro' : 'Al cruzar la línea'}</dd></div>
               {c.last_error && c.status !== 'online' && <div className="col-span-2"><dt className="text-muted">Último error</dt><dd className="text-danger">{c.last_error}</dd></div>}
             </dl>
             {manage && (
@@ -88,8 +92,26 @@ export function CamerasPage() {
           </article>
         ))}
       </div>
-      <PointDialog value={pointForm} onClose={() => setPointForm(null)} onSaved={refresh} />
-      <CameraDialog value={camForm} points={points.data ?? []} onClose={() => setCamForm(null)} onSaved={refresh} />
+      <PointDialog value={pointForm} onClose={() => setPointForm(null)} onSaved={refresh}
+        onDelete={(p) => { setPointForm(null); setRemoving({ kind: 'point', id: p.id, name: p.name }) }} />
+      <CameraDialog value={camForm} points={points.data ?? []} onClose={() => setCamForm(null)} onSaved={refresh}
+        onDelete={(c) => { setCamForm(null); setRemoving({ kind: 'camera', id: c.id, name: c.name }) }} />
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(o) => !o && setRemoving(null)}
+        title={removing?.kind === 'point' ? `Eliminar el punto ${removing.name}` : `Eliminar la cámara ${removing?.name ?? ''}`}
+        description={removing?.kind === 'point'
+          ? 'Solo se puede eliminar un punto sin cámaras ni movimientos registrados. Si tiene historial, desactívalo. No se puede deshacer.'
+          : 'El servicio de visión deja de usarla en unos segundos. Sus eventos, movimientos y alertas anteriores se conservan. No se puede deshacer.'}
+        confirmLabel="Eliminar"
+        danger
+        onConfirm={async () => {
+          if (!removing) return
+          await api(removing.kind === 'point' ? `/access-points/${removing.id}` : `/cameras/${removing.id}`, { method: 'DELETE' })
+          toast.success(removing.kind === 'point' ? 'Punto de acceso eliminado.' : 'Cámara eliminada.')
+          refresh()
+        }}
+      />
     </div>
   )
 }
@@ -99,7 +121,7 @@ function fieldErrors(err: unknown) {
   return { form: err instanceof Error ? err.message : 'No se pudo guardar.' }
 }
 
-function PointDialog({ value, onClose, onSaved }: { value: AccessPoint | 'new' | null; onClose: () => void; onSaved: () => void }) {
+function PointDialog({ value, onClose, onSaved, onDelete }: { value: AccessPoint | 'new' | null; onClose: () => void; onSaved: () => void; onDelete: (p: AccessPoint) => void }) {
   const p = value && value !== 'new' ? value : null
   const blank = { code: '', name: '', location: '', type: 'pedestrian', is_active: true, dedupe_seconds: '' as string | number }
   const [v, setV] = useState(blank)
@@ -140,23 +162,23 @@ function PointDialog({ value, onClose, onSaved }: { value: AccessPoint | 'new' |
         </div>
         <label className="flex items-center gap-2.5 text-sm"><input type="checkbox" checked={v.is_active} onChange={(e) => setV({ ...v, is_active: e.target.checked })} className="size-4 accent-[var(--accent)]" />Punto activo</label>
         {errors.form && <p role="alert" className="text-sm text-danger">{errors.form}</p>}
-        <div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit" loading={busy}>{p ? 'Guardar' : 'Crear punto'}</Button></div>
+        <div className="flex justify-end gap-2">{p && <DeleteButton onClick={() => onDelete(p)} />}<Button variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit" loading={busy}>{p ? 'Guardar' : 'Crear punto'}</Button></div>
       </form>
     </Dialog>
   )
 }
 
-function CameraDialog({ value, points, onClose, onSaved }: { value: Camera | 'new' | null; points: AccessPoint[]; onClose: () => void; onSaved: () => void }) {
+function CameraDialog({ value, points, onClose, onSaved, onDelete }: { value: Camera | 'new' | null; points: AccessPoint[]; onClose: () => void; onSaved: () => void; onDelete: (c: Camera) => void }) {
   const c = value && value !== 'new' ? value : null
   const defLine: CrossingLine = { a: [0, 0.55], b: [1, 0.55], entry: 'right' }
-  const blank = { name: '', access_point_id: points[0]?.id ?? '', kind: 'usb', source: '', location: '', processing_fps: 8, is_enabled: true, crossing_line: defLine }
+  const blank = { name: '', access_point_id: points[0]?.id ?? '', kind: 'usb', source: '', location: '', processing_fps: 8, trigger_mode: 'line' as Camera['trigger_mode'], is_enabled: true, crossing_line: defLine }
   const [v, setV] = useState(blank)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (value !== null) {
       setErrors({})
-      setV(c ? { name: c.name, access_point_id: c.access_point_id, kind: c.kind, source: '', location: c.location, processing_fps: c.processing_fps, is_enabled: c.is_enabled, crossing_line: c.crossing_line } : blank)
+      setV(c ? { name: c.name, access_point_id: c.access_point_id, kind: c.kind, source: '', location: c.location, processing_fps: c.processing_fps, trigger_mode: c.trigger_mode, is_enabled: c.is_enabled, crossing_line: c.crossing_line } : blank)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value])
@@ -196,10 +218,23 @@ function CameraDialog({ value, points, onClose, onSaved }: { value: Camera | 'ne
           <TextField label="Ubicación" value={v.location} onChange={(e) => setV({ ...v, location: e.target.value })} hint="Opcional" />
           <TextField label="Fotogramas procesados por segundo" type="number" min={1} max={30} value={v.processing_fps} onChange={(e) => setV({ ...v, processing_fps: Number(e.target.value) })} hint="Más fotogramas, más precisión y más carga." />
         </div>
-        <LineEditor cameraId={c?.id ?? null} value={v.crossing_line} onChange={(l) => setV({ ...v, crossing_line: l })} />
+        <SelectField
+          label="Modo de registro"
+          value={v.trigger_mode}
+          onChange={(e) => setV({ ...v, trigger_mode: e.target.value as Camera['trigger_mode'] })}
+          hint={v.trigger_mode === 'detection'
+            ? 'Registra una entrada en cuanto reconoce el rostro. Para una cámara de escritorio o de mostrador.'
+            : 'Registra entrada o salida cuando la persona cruza la línea virtual. Para cámaras de puerta o pasillo.'}
+        >
+          <option value="line">Al cruzar la línea virtual</option>
+          <option value="detection">Al detectar el rostro</option>
+        </SelectField>
+        {v.trigger_mode === 'line' && (
+          <LineEditor cameraId={c?.id ?? null} value={v.crossing_line} onChange={(l) => setV({ ...v, crossing_line: l })} />
+        )}
         <label className="flex items-center gap-2.5 text-sm"><input type="checkbox" checked={v.is_enabled} onChange={(e) => setV({ ...v, is_enabled: e.target.checked })} className="size-4 accent-[var(--accent)]" />Cámara activa</label>
         {errors.form && <p role="alert" className="text-sm text-danger">{errors.form}</p>}
-        <div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit" loading={busy}>{c ? 'Guardar configuración' : 'Registrar cámara'}</Button></div>
+        <div className="flex justify-end gap-2">{c && <DeleteButton onClick={() => onDelete(c)} />}<Button variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit" loading={busy}>{c ? 'Guardar configuración' : 'Registrar cámara'}</Button></div>
       </form>
     </Dialog>
   )

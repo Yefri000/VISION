@@ -47,6 +47,7 @@ log = logging.getLogger("vision.worker")
 
 MAX_SAMPLES = 8
 EMBEDS_PER_FRAME = 3
+DETECTION_VOTES = 4  # modo "al detectar": comparaciones necesarias antes de decidir y registrar
 COLORS = {"identified": (90, 200, 60), "uncertain": (40, 170, 245), "unknown": (70, 70, 235), "pending": (230, 200, 120)}
 
 
@@ -59,11 +60,12 @@ class CamConfig:
     fps: int
     line: Line
     access_point_id: uuid.UUID
+    trigger_mode: str = "line"
 
     @property
     def signature(self) -> str:
         return json.dumps([self.kind.value, self.source, self.fps, self.line.a, self.line.b, self.line.entry,
-                           str(self.access_point_id)])
+                           str(self.access_point_id), self.trigger_mode])
 
 
 class Shared:
@@ -198,6 +200,13 @@ class CameraRunner(threading.Thread):
                 tr.label, tr.color = "Coincidencia incierta", COLORS["uncertain"]
             else:
                 tr.label, tr.color = "Desconocida", COLORS["unknown"]
+            if self.cfg.trigger_mode == "detection":
+                # Cámara de escritorio: se registra una entrada por seguimiento, en cuanto hay votos suficientes.
+                if (not tr.emitted_side and tr.frames >= st["recognition.min_track_frames"]
+                        and len(tr.votes) >= DETECTION_VOTES):
+                    tr.emitted_side = 1
+                    self._emit_track(tr, crossed=True, direction="in")
+                continue
             direction = tracker.crossing(tr)
             if direction and tr.frames >= st["recognition.min_track_frames"]:
                 tr.emitted_side = tr.current_side
@@ -218,8 +227,9 @@ class CameraRunner(threading.Thread):
     def _publish(self, frame: np.ndarray, tracker: Tracker) -> None:
         h, w = frame.shape[:2]
         img = frame.copy()
-        (ax, ay), (bx, by) = tracker.line.a, tracker.line.b
-        cv2.line(img, (int(ax * w), int(ay * h)), (int(bx * w), int(by * h)), (40, 160, 255), 2, cv2.LINE_AA)
+        if self.cfg.trigger_mode == "line":
+            (ax, ay), (bx, by) = tracker.line.a, tracker.line.b
+            cv2.line(img, (int(ax * w), int(ay * h)), (int(bx * w), int(by * h)), (40, 160, 255), 2, cv2.LINE_AA)
         for tr in tracker.tracks:
             x, y, bw, bh = (int(v) for v in tr.box)
             cv2.rectangle(img, (x, y), (x + bw, y + bh), tr.color, 2, cv2.LINE_AA)
@@ -239,6 +249,9 @@ class VisionService:
         self.runners: dict[uuid.UUID, CameraRunner] = {}
         self.configs: dict[uuid.UUID, CamConfig] = {}
         self.gallery_dirty = asyncio.Event()
+        # Último movimiento sin identificar por cámara: evita una alerta por cada parpadeo del detector
+        # cuando un rostro desconocido sigue frente a la cámara (las personas identificadas ya tienen antiduplicado).
+        self.last_unidentified: dict[uuid.UUID, float] = {}
 
     async def load_gallery(self) -> None:
         async with session_factory()() as db:
@@ -261,7 +274,8 @@ class VisionService:
             src = crypto.decrypt(c.source_enc, context=f"cameras.source:{c.id}")
             ln = c.crossing_line
             wanted[c.id] = CamConfig(c.id, c.name, c.kind, src, c.processing_fps,
-                                     Line(tuple(ln["a"]), tuple(ln["b"]), ln["entry"]), c.access_point_id)
+                                     Line(tuple(ln["a"]), tuple(ln["b"]), ln["entry"]), c.access_point_id,
+                                     c.trigger_mode)
         for cid in list(self.runners):
             if cid not in wanted or wanted[cid].signature != self.configs[cid].signature:
                 self.runners.pop(cid).stop_event.set()
@@ -326,6 +340,14 @@ class VisionService:
             await db.flush()
             await notify(db, "recognition", id=str(rec.id), result=result.value,
                          person=person.full_name if person else None, crossed=ev["crossed"])
+            cfg = self.configs.get(cid)
+            if (ev["crossed"] and point_id and result != IdentificationResult.identified
+                    and cfg is not None and cfg.trigger_mode == "detection"):
+                now = ev["at"].timestamp()
+                window = self.shared.settings.get("movements.dedupe_seconds", 60)
+                if now - self.last_unidentified.get(cid, 0.0) < window:
+                    return  # el evento de reconocimiento queda en el historial; no se repite movimiento ni alerta
+                self.last_unidentified[cid] = now
             if ev["crossed"] and point_id:
                 await register_movement(
                     db, person=person if result == IdentificationResult.identified else None,

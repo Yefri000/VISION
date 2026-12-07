@@ -14,6 +14,7 @@ import sys
 
 from sqlalchemy import delete, select
 
+import vision.db.models  # noqa: F401  (registra todas las tablas)
 from vision.audit import service as audit
 from vision.audit.service import Actor
 from vision.authz.catalog import ADMIN_ROLE, PERMISSIONS, ROLES

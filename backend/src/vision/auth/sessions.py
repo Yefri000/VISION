@@ -9,6 +9,7 @@ from vision.core.config import get_settings
 from vision.core.security import new_token, sha256
 from vision.modules.identity.models import AuthSession, User, UserStatus
 
+
 def cookie_name() -> str:
     # El prefijo __Host- exige Secure; sin HTTPS (solo desarrollo) se usa un nombre simple.
     return "__Host-vision_session" if get_settings().cookie_secure else "vision_session"

@@ -1,9 +1,9 @@
 """Reloj inyectable: todo el backend obtiene la hora desde aquí para poder simular fechas en pruebas."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Callable
 
-_now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
+_now: Callable[[], datetime] = lambda: datetime.now(UTC)
 
 
 def now() -> datetime:

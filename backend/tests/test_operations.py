@@ -409,3 +409,109 @@ async def test_evento_de_cruce_crea_reconocimiento_movimiento_y_revision(make_cl
                       at=datetime.now(UTC) + timedelta(seconds=2)))
     unknown = (await c.get("/api/alerts", params={"type": "unknown_person", "state": "pending"})).json()["items"]
     assert unknown
+
+
+async def test_modo_deteccion_no_repite_alertas_de_desconocidos(make_client):
+    from vision.vision_engine.tracker import Line as TLine
+    from vision.vision_engine.worker import CamConfig, VisionService
+
+    c = await client_for(make_client, "admin")
+    point = await new_point(c)
+    cid = uuid.UUID(await _camera(c, point))
+    r = await c.get("/api/cameras")
+    assert next(x for x in r.json() if x["id"] == str(cid))["trigger_mode"] == "line"
+    svc = VisionService()
+    svc.configs[cid] = CamConfig(cid, "Webcam", None, "", 8, TLine((0, .5), (1, .5), "right"), uuid.UUID(point),
+                                 "detection")
+    base = dict(kind="track", camera_id=cid, first=0.0, last=2.0, frames=12, votes=6, quality=0.7, crop=b"",
+                crossed=True, direction="in", result="unknown", person_id=None, similarity=0.1)
+    now = datetime.now(UTC)
+    for i in range(3):  # el mismo desconocido parpadea frente a la cámara
+        await svc.handle(dict(base, ref=f"t-{i}", at=now + timedelta(seconds=i)))
+    alerts = (await c.get("/api/alerts", params={"type": "unknown_person", "camera_id": str(cid)})).json()["items"]
+    mine = [a for a in alerts if a.get("camera_id") in (None, str(cid))]
+    async with session_factory()() as db:
+        n_mv = (await db.execute(select(Movement).where(Movement.camera_id == cid))).scalars().all()
+        n_ev = (await db.execute(text("SELECT count(*) FROM recognition_events WHERE camera_id = :c"),
+                                 {"c": cid})).scalar()
+    assert len(n_mv) == 1 and n_ev == 3 and mine
+
+
+async def test_eliminar_persona_conserva_historial(make_client):
+    c = await client_for(make_client, "admin")
+    p = await new_person(c, "staff")
+    point = await new_point(c)
+    r = await c.post("/api/movements", json={"person_id": p["id"], "direction": "in", "access_point_id": point,
+                                             "note": "prueba"})
+    assert r.status_code in (200, 201), r.text
+    assert (await c.delete(f"/api/persons/{p['id']}")).status_code == 204
+    assert (await c.get(f"/api/persons/{p['id']}")).status_code == 404
+    async with session_factory()() as db:
+        mv = (await db.execute(select(Movement).where(Movement.access_point_id == uuid.UUID(point)))).scalars().all()
+        logged = (await db.execute(text("SELECT count(*) FROM audit_log WHERE action = 'persons.delete' "
+                                        "AND entity_id = :i"), {"i": p["id"]})).scalar()
+    assert len(mv) == 1 and mv[0].person_id is None and logged == 1
+
+
+async def test_solo_administrador_elimina_personas(make_client):
+    admin = await client_for(make_client, "admin")
+    p = await new_person(admin, "staff")
+    for role in ("supervisor", "operator"):
+        other = await client_for(make_client, role)
+        assert (await other.delete(f"/api/persons/{p['id']}")).status_code == 403
+
+
+async def test_eliminar_unidad_y_grupo_solo_sin_uso(make_client):
+    c = await client_for(make_client, "admin")
+    u = (await c.post("/api/units", json={"code": f"U{uuid.uuid4().hex[:5]}", "name": "Batallón de prueba"})).json()
+    g = (await c.post("/api/groups", json={"unit_id": u["id"], "name": "Grupo A", "academic_year": 1})).json()
+    p = await new_person(c, "resident")
+    assert (await c.put(f"/api/persons/{p['id']}/assignment", json={"group_id": g["id"]})).status_code == 200
+    assert (await c.delete(f"/api/units/{u['id']}")).status_code == 409  # tiene grupos
+    r = await c.delete(f"/api/groups/{g['id']}")
+    assert r.status_code == 409 and "residente" in r.text  # tiene un residente asignado
+    assert (await c.delete(f"/api/persons/{p['id']}/assignment")).status_code == 200
+    assert (await c.delete(f"/api/groups/{g['id']}")).status_code == 204  # solo historial: se elimina
+    assert (await c.delete(f"/api/units/{u['id']}")).status_code == 204
+    assert all(x["id"] != u["id"] for x in (await c.get("/api/units")).json())
+
+
+async def test_eliminar_camara_y_punto_de_acceso(make_client):
+    c = await client_for(make_client, "admin")
+    point = await new_point(c)
+    cid = await _camera(c, point)
+    r = await c.delete(f"/api/access-points/{point}")
+    assert r.status_code == 409 and "cámara" in r.text
+    assert (await c.delete(f"/api/cameras/{cid}")).status_code == 204
+    assert all(x["id"] != cid for x in (await c.get("/api/cameras")).json())
+    assert (await c.delete(f"/api/access-points/{point}")).status_code == 204
+    # Con movimientos registrados no se elimina: se desactiva.
+    point2 = await new_point(c)
+    p = await new_person(c, "staff")
+    await c.post("/api/movements", json={"person_id": p["id"], "direction": "in", "access_point_id": point2,
+                                         "note": "prueba"})
+    r = await c.delete(f"/api/access-points/{point2}")
+    assert r.status_code == 409 and "Desactívalo" in r.text
+
+
+async def test_operador_no_elimina_unidades_ni_puntos(make_client):
+    admin = await client_for(make_client, "admin")
+    u = (await admin.post("/api/units", json={"code": f"U{uuid.uuid4().hex[:5]}", "name": "Unidad"})).json()
+    point = await new_point(admin)
+    op = await client_for(make_client, "operator")
+    assert (await op.delete(f"/api/units/{u['id']}")).status_code == 403
+    assert (await op.delete(f"/api/access-points/{point}")).status_code == 403
+
+
+async def test_no_se_registra_dos_veces_la_misma_webcam(make_client):
+    c = await client_for(make_client, "admin")
+    point = await new_point(c)
+    idx = str(50 + uuid.uuid4().int % 40)  # índice libre en la base de pruebas
+    body = {"name": "Webcam A", "access_point_id": point, "kind": "usb", "source": idx}
+    first = await c.post("/api/cameras", json=body)
+    assert first.status_code == 201, first.text
+    r = await c.post("/api/cameras", json={**body, "name": "Webcam B"})
+    assert r.status_code == 409 and "Webcam A" in r.text
+    # Editar la misma cámara sin cambiar el número sí está permitido.
+    r = await c.patch(f"/api/cameras/{first.json()['id']}", json={**body, "location": "Mesa"})
+    assert r.status_code == 200, r.text

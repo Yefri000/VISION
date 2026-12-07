@@ -2,6 +2,12 @@
 
 from vision.audit.models import AuditLog  # noqa: F401
 from vision.db.base import Base  # noqa: F401
+from vision.modules.access.models import (  # noqa: F401
+    AccessPoint,
+    Camera,
+    CameraStatusEvent,
+    VisitAuthorization,
+)
 from vision.modules.identity.models import (  # noqa: F401
     AuthSession,
     AuthThrottle,
@@ -11,13 +17,7 @@ from vision.modules.identity.models import (  # noqa: F401
     User,
     UserPermissionOverride,
 )
-from vision.modules.access.models import (  # noqa: F401, E402
-    AccessPoint,
-    Camera,
-    CameraStatusEvent,
-    VisitAuthorization,
-)
-from vision.modules.operations.models import (  # noqa: F401, E402
+from vision.modules.operations.models import (  # noqa: F401
     Alert,
     AlertAction,
     EvidenceFile,
@@ -27,7 +27,7 @@ from vision.modules.operations.models import (  # noqa: F401, E402
     RetentionRun,
     SystemSetting,
 )
-from vision.modules.persons.models import (  # noqa: F401, E402
+from vision.modules.persons.models import (  # noqa: F401
     FaceReference,
     Group,
     Person,

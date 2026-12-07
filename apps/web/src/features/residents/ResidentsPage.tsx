@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Plus } from 'lucide-react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -10,6 +10,7 @@ import { Dialog } from '@/components/ui/Dialog'
 import { SelectField, TextField } from '@/components/ui/Field'
 import { cn } from '@/components/ui/cn'
 import { useCan } from '@/features/auth/session'
+import { ConfirmDialog } from '@/features/users/dialogs'
 import { api, ApiError } from '@/lib/api'
 import type { Page } from '@/lib/types'
 import type { Group, Person, Unit } from '@/lib/types2'
@@ -25,6 +26,7 @@ export function ResidentsPage() {
   const [groupId, setGroupId] = useState('')
   const [page, setPage] = useState(1)
   const [unitForm, setUnitForm] = useState<Unit | 'new' | null>(null)
+  const [removing, setRemoving] = useState<{ kind: 'unit' | 'group'; id: string; name: string } | null>(null)
   const [groupForm, setGroupForm] = useState<Group | 'new' | null>(null)
   useEffect(() => setPage(1), [unitId, year, groupId])
   const manage = can('residents.manage')
@@ -150,8 +152,28 @@ export function ResidentsPage() {
           </div>
         </div>
       </div>
-      <UnitDialog value={unitForm} onClose={() => setUnitForm(null)} onSaved={refresh} />
-      <GroupDialog value={groupForm} units={units.data ?? []} onClose={() => setGroupForm(null)} onSaved={refresh} />
+      <UnitDialog value={unitForm} onClose={() => setUnitForm(null)} onSaved={refresh}
+        onDelete={(u) => { setUnitForm(null); setRemoving({ kind: 'unit', id: u.id, name: u.name }) }} />
+      <GroupDialog value={groupForm} units={units.data ?? []} onClose={() => setGroupForm(null)} onSaved={refresh}
+        onDelete={(g) => { setGroupForm(null); setRemoving({ kind: 'group', id: g.id, name: `${g.name}, ${g.academic_year}.º año` }) }} />
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(o) => !o && setRemoving(null)}
+        title={removing?.kind === 'unit' ? `Eliminar la unidad ${removing.name}` : `Eliminar el grupo ${removing?.name ?? ''}`}
+        description={removing?.kind === 'unit'
+          ? 'Solo se puede eliminar una unidad sin grupos. La eliminación queda en la auditoría y no se puede deshacer.'
+          : 'Solo se puede eliminar un grupo sin residentes asignados; se borra también su historial de asignaciones. Queda en la auditoría y no se puede deshacer.'}
+        confirmLabel="Eliminar"
+        danger
+        onConfirm={async () => {
+          if (!removing) return
+          await api(removing.kind === 'unit' ? `/units/${removing.id}` : `/groups/${removing.id}`, { method: 'DELETE' })
+          if (removing.kind === 'unit' && unitId === removing.id) setUnitId('')
+          if (removing.kind === 'group' && groupId === removing.id) setGroupId('')
+          toast.success(removing.kind === 'unit' ? 'Unidad eliminada.' : 'Grupo eliminado.')
+          refresh()
+        }}
+      />
     </div>
   )
 }
@@ -174,7 +196,7 @@ async function save(fn: () => Promise<unknown>, setErrors: (e: Record<string, st
   }
 }
 
-function UnitDialog({ value, onClose, onSaved }: { value: Unit | 'new' | null; onClose: () => void; onSaved: () => void }) {
+function UnitDialog({ value, onClose, onSaved, onDelete }: { value: Unit | 'new' | null; onClose: () => void; onSaved: () => void; onDelete: (u: Unit) => void }) {
   const unit = value && value !== 'new' ? value : null
   const { v, setV, errors, setErrors } = useForm(
     { code: unit?.code ?? '', name: unit?.name ?? '', description: unit?.description ?? '', is_active: unit?.is_active ?? true },
@@ -206,6 +228,7 @@ function UnitDialog({ value, onClose, onSaved }: { value: Unit | 'new' | null; o
         </label>
         {errors.form && <p role="alert" className="text-sm text-danger">{errors.form}</p>}
         <div className="flex justify-end gap-2">
+          {unit && <DeleteButton onClick={() => onDelete(unit)} />}
           <Button variant="secondary" onClick={onClose}>Cancelar</Button>
           <Button type="submit" loading={busy}>{unit ? 'Guardar' : 'Crear unidad'}</Button>
         </div>
@@ -214,7 +237,7 @@ function UnitDialog({ value, onClose, onSaved }: { value: Unit | 'new' | null; o
   )
 }
 
-function GroupDialog({ value, units, onClose, onSaved }: { value: Group | 'new' | null; units: Unit[]; onClose: () => void; onSaved: () => void }) {
+function GroupDialog({ value, units, onClose, onSaved, onDelete }: { value: Group | 'new' | null; units: Unit[]; onClose: () => void; onSaved: () => void; onDelete: (g: Group) => void }) {
   const group = value && value !== 'new' ? value : null
   const { v, setV, errors, setErrors } = useForm(
     { unit_id: group?.unit_id ?? units[0]?.id ?? '', name: group?.name ?? '', academic_year: group?.academic_year ?? 1, is_active: group?.is_active ?? true },
@@ -250,10 +273,20 @@ function GroupDialog({ value, units, onClose, onSaved }: { value: Group | 'new' 
         </label>
         {errors.form && <p role="alert" className="text-sm text-danger">{errors.form}</p>}
         <div className="flex justify-end gap-2">
+          {group && <DeleteButton onClick={() => onDelete(group)} />}
           <Button variant="secondary" onClick={onClose}>Cancelar</Button>
           <Button type="submit" loading={busy}>{group ? 'Guardar' : 'Crear grupo'}</Button>
         </div>
       </form>
     </Dialog>
+  )
+}
+
+export function DeleteButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button variant="ghost" className="mr-auto text-danger" onClick={onClick}>
+      <Trash2 className="size-4" />
+      Eliminar
+    </Button>
   )
 }

@@ -50,6 +50,7 @@ export type Camera = {
   location: string
   crossing_line: CrossingLine
   processing_fps: number
+  trigger_mode: 'line' | 'detection'
   is_enabled: boolean
   status: 'online' | 'offline' | 'degraded' | 'disabled' | 'unknown'
   last_seen_at: string | null

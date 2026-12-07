@@ -4,6 +4,7 @@ import asyncio
 import re
 import uuid
 from datetime import datetime, time
+from typing import Literal
 from urllib.parse import urlsplit
 
 import cv2
@@ -11,7 +12,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Res
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vision.audit import service as audit
@@ -28,6 +29,7 @@ from vision.modules.access.models import (
     VisitAuthorization,
     VisitStatus,
 )
+from vision.modules.operations.models import Movement
 from vision.modules.operations.service import notify
 from vision.modules.persons import router as persons_api
 from vision.modules.persons.models import DocumentType, Person, PersonCategory
@@ -95,6 +97,30 @@ async def update_point(pid: uuid.UUID, body: AccessPointIn, ctx: Ctx = Depends(r
     return AccessPointOut(id=p.id, cameras=n, **body.model_dump())
 
 
+@router.delete("/access-points/{pid}", status_code=204)
+async def delete_point(pid: uuid.UUID, ctx: Ctx = Depends(require("cameras.manage")),
+                       db: AsyncSession = Depends(get_db)) -> None:
+    """Solo se elimina un punto sin cámaras ni movimientos. Con historial, se desactiva: los movimientos se
+    depuran a los tres meses y entonces ya puede eliminarse."""
+    p = await db.get(AccessPoint, pid)
+    if p is None:
+        raise HTTPException(404, "El punto de acceso no existe.")
+    n_cams = (await db.execute(select(func.count()).select_from(Camera).where(Camera.access_point_id == pid))).scalar_one()
+    if n_cams:
+        raise HTTPException(409, f"El punto tiene {n_cams} {'cámara' if n_cams == 1 else 'cámaras'}: "
+                                 "elimínalas o asígnalas a otro punto primero.")
+    n_mov = (await db.execute(select(func.count()).select_from(Movement).where(Movement.access_point_id == pid))).scalar_one()
+    if n_mov:
+        raise HTTPException(409, f"El punto tiene {n_mov} movimientos registrados en los últimos tres meses. "
+                                 "Desactívalo en su lugar; podrás eliminarlo cuando se depuren.")
+    await db.execute(update(VisitAuthorization).where(VisitAuthorization.access_point_ids.contains([pid]))
+                     .values(access_point_ids=func.array_remove(VisitAuthorization.access_point_ids, pid)))
+    details = {"code": p.code, "name": p.name}
+    await db.delete(p)
+    await db.flush()
+    await audit.record(db, ctx.actor, "access_points.delete", entity_type="access_point", entity_id=pid, details=details)
+
+
 # --- Cámaras ----------------------------------------------------------------------------------------
 
 class Line(BaseModel):
@@ -120,6 +146,7 @@ class CameraIn(BaseModel):
     location: str = Field(default="", max_length=200)
     crossing_line: Line = Line(a=(0.0, 0.55), b=(1.0, 0.55), entry="left")
     processing_fps: int = Field(default=8, ge=1, le=30)
+    trigger_mode: Literal["line", "detection"] = "line"
     is_enabled: bool = True
 
     @field_validator("source")
@@ -138,6 +165,7 @@ class CameraOut(BaseModel):
     location: str
     crossing_line: Line
     processing_fps: int
+    trigger_mode: str
     is_enabled: bool
     status: CameraStatus
     last_seen_at: datetime | None
@@ -149,7 +177,7 @@ def _src_ctx(cid: uuid.UUID) -> str:
 
 
 def validate_source(kind: CameraKind, source: str) -> None:
-    if kind == CameraKind.rtsp and not re.match(r"^(rtsps?|https?)://", source, re.I):
+    if kind == CameraKind.rtsp and not re.match(r"^(rtsps?|https?)://", source, re.IGNORECASE):
         raise HTTPException(422, {"field": "source", "message": "Usa una dirección rtsp:// o http(s)://."})
     if kind == CameraKind.usb and not source.isdigit():
         raise HTTPException(422, {"field": "source", "message": "Indica el número de la cámara USB (0, 1, …)."})
@@ -158,6 +186,16 @@ def validate_source(kind: CameraKind, source: str) -> None:
 
         if not Path(source).is_file():
             raise HTTPException(422, {"field": "source", "message": "El archivo de video no existe en el servidor."})
+
+
+async def ensure_usb_free(db: AsyncSession, kind: CameraKind, source: str, exclude: uuid.UUID | None) -> None:
+    """Una webcam solo la puede abrir un proceso: dos cámaras con el mismo índice USB se bloquean entre sí."""
+    if kind != CameraKind.usb:
+        return
+    for c in (await db.execute(select(Camera).where(Camera.kind == CameraKind.usb))).scalars():
+        if c.id != exclude and crypto.decrypt(c.source_enc, context=_src_ctx(c.id)) == source:
+            raise HTTPException(409, {"field": "source", "message": f"La cámara USB {source} ya está registrada como "
+                                                                    f"«{c.name}». Usa otro número o edita esa cámara."})
 
 
 def display_source(kind: CameraKind, source: str) -> str:
@@ -177,7 +215,7 @@ def camera_out(c: Camera) -> CameraOut:
     return CameraOut(
         id=c.id, name=c.name, access_point_id=c.access_point_id, access_point_name=c.access_point.name, kind=c.kind,
         source_display=display_source(c.kind, source), location=c.location, crossing_line=Line(**c.crossing_line),
-        processing_fps=c.processing_fps, is_enabled=c.is_enabled,
+        processing_fps=c.processing_fps, trigger_mode=c.trigger_mode, is_enabled=c.is_enabled,
         status=CameraStatus.disabled if not c.is_enabled else c.status,
         last_seen_at=c.last_seen_at, last_error=c.last_error,
     )
@@ -203,11 +241,12 @@ async def create_camera(body: CameraIn, ctx: Ctx = Depends(require("cameras.mana
     if await db.get(AccessPoint, body.access_point_id) is None:
         raise HTTPException(422, {"field": "access_point_id", "message": "El punto de acceso no existe."})
     validate_source(body.kind, body.source)
+    await ensure_usb_free(db, body.kind, body.source, None)
     cid = uuid.uuid4()
     c = Camera(id=cid, name=body.name.strip(), access_point_id=body.access_point_id, kind=body.kind,
                source_enc=crypto.encrypt(body.source, context=_src_ctx(cid)), location=body.location,
                crossing_line=body.crossing_line.model_dump(), processing_fps=body.processing_fps,
-               is_enabled=body.is_enabled)
+               trigger_mode=body.trigger_mode, is_enabled=body.is_enabled)
     db.add(c)
     await db.flush()
     await notify(db, "camera_config", id=str(cid))
@@ -224,11 +263,13 @@ async def update_camera(cid: uuid.UUID, body: CameraIn, ctx: Ctx = Depends(requi
         raise HTTPException(422, {"field": "access_point_id", "message": "El punto de acceso no existe."})
     if body.source:
         validate_source(body.kind, body.source)
+        await ensure_usb_free(db, body.kind, body.source, cid)
         c.source_enc = crypto.encrypt(body.source, context=_src_ctx(cid))
     elif body.kind != c.kind:
         raise HTTPException(422, {"field": "source", "message": "Al cambiar el tipo, indica la nueva dirección."})
     c.name, c.access_point_id, c.kind, c.location = body.name.strip(), body.access_point_id, body.kind, body.location
     c.crossing_line, c.processing_fps = body.crossing_line.model_dump(), body.processing_fps
+    c.trigger_mode = body.trigger_mode
     if c.is_enabled != body.is_enabled:
         c.is_enabled = body.is_enabled
         c.status = CameraStatus.unknown if body.is_enabled else CameraStatus.disabled
@@ -267,6 +308,20 @@ async def test_camera(cid: uuid.UUID, ctx: Ctx = Depends(require("cameras.manage
         ok, msg = False, "La cámara no respondió en 12 segundos."
     await audit.record(db, ctx.actor, "cameras.test", entity_type="camera", entity_id=cid, details={"ok": ok})
     return {"ok": ok, "message": msg}
+
+
+@router.delete("/cameras/{cid}", status_code=204)
+async def delete_camera(cid: uuid.UUID, ctx: Ctx = Depends(require("cameras.manage")),
+                        db: AsyncSession = Depends(get_db)) -> None:
+    """Los eventos, movimientos y alertas de la cámara se conservan sin cámara asociada."""
+    c = await _cam(db, cid)
+    details = {"name": c.name, "kind": c.kind.value}
+    await db.delete(c)
+    await db.flush()
+    await notify(db, "camera_config", id=str(cid))
+    await audit.record(db, ctx.actor, "cameras.delete", entity_type="camera", entity_id=cid, details=details)
+    for suffix in (".jpg", ".raw.jpg"):
+        (files.live_dir() / f"{cid}{suffix}").unlink(missing_ok=True)
 
 
 @router.get("/cameras/{cid}/snapshot")

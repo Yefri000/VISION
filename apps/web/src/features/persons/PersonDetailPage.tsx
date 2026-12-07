@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Camera, Eye, Star, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 import { DataTable, Pager, Panel, SecureImage, Segmented } from '@/components/common'
 import { PhotoCapture, uploadPhoto } from '@/components/PhotoCapture'
@@ -76,12 +76,20 @@ function InfoTab({ p }: { p: Person }) {
   const [edit, setEdit] = useState(false)
   const [doc, setDoc] = useState<string | null>(null)
   const [statusOpen, setStatusOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const navigate = useNavigate()
   const refresh = () => qc.invalidateQueries({ queryKey: ['persons'] })
   return (
     <Panel
       title="Datos de la persona"
       actions={
         <div className="flex gap-2">
+          {can('persons.delete') && (
+            <Button variant="ghost" size="sm" className="text-danger" onClick={() => setDeleting(true)}>
+              <Trash2 className="size-4" />
+              Eliminar
+            </Button>
+          )}
           {can('persons.deactivate') && (
             <Button variant="secondary" size="sm" onClick={() => setStatusOpen(true)}>
               Cambiar estado
@@ -121,6 +129,21 @@ function InfoTab({ p }: { p: Person }) {
       </dl>
       <PersonFormDialog open={edit} onOpenChange={setEdit} person={p} onSaved={() => { refresh(); toast.success('Ficha actualizada.') }} />
       <StatusDialog open={statusOpen} onOpenChange={setStatusOpen} p={p} onDone={refresh} />
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={`Eliminar a ${p.full_name}`}
+        description="Se borran de forma definitiva la ficha, sus fotografías y sus referencias faciales: VISION dejará de reconocerla. Sus movimientos y alertas anteriores se conservan sin nombre, y la auditoría registra la eliminación. No se puede deshacer."
+        confirmLabel="Eliminar definitivamente"
+        danger
+        onConfirm={async () => {
+          await api(`/persons/${p.id}`, { method: 'DELETE' })
+          qc.removeQueries({ queryKey: ['persons', p.id] })
+          await refresh()
+          toast.success(`${p.full_name} fue eliminada.`)
+          navigate('/personas', { replace: true })
+        }}
+      />
     </Panel>
   )
 }

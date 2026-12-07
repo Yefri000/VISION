@@ -6,7 +6,7 @@ from datetime import date, datetime
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import and_, delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -326,7 +326,7 @@ async def update_person(pid: uuid.UUID, body: PersonPatch, ctx: Ctx = Depends(re
     p = await _get(db, pid)
     ch = body.model_dump(exclude_unset=True)
     changed: dict = {}
-    if "category_id" in ch and ch["category_id"]:
+    if ch.get("category_id"):
         await _category(db, ch["category_id"])
     doc_type = ch.get("document_type") or p.document_type
     if ch.get("document_number") or "document_type" in ch:
@@ -474,6 +474,26 @@ async def set_primary(pid: uuid.UUID, photo_id: uuid.UUID, ctx: Ctx = Depends(re
     return (await _outs(db, [await _get(db, pid)]))[0]
 
 
+@router.delete("/persons/{pid}", status_code=204)
+async def delete_person(pid: uuid.UUID, ctx: Ctx = Depends(require("persons.delete")),
+                        db: AsyncSession = Depends(get_db)) -> None:
+    """Eliminación definitiva: borra la ficha, sus fotografías, referencias faciales, asignación y presencia.
+    Los movimientos, eventos y alertas ya registrados se conservan sin persona asociada; la auditoría guarda
+    el nombre de la persona eliminada."""
+    p = await _get(db, pid)
+    details = {"full_name": p.full_name, "category": p.category.name if p.category else None}
+    keys = (await db.execute(select(PersonPhoto.storage_key).where(PersonPhoto.person_id == pid))).scalars().all()
+    p.primary_photo_id = None
+    await db.flush()
+    for key in keys:
+        db.add(FileDeletionQueue(storage_key=key, reason="manual"))
+    await db.delete(p)
+    await db.flush()
+    await notify_gallery(db)
+    await audit.record(db, ctx.actor, "persons.delete", entity_type="person", entity_id=pid,
+                       details={**details, "photos": len(keys)})
+
+
 @router.delete("/persons/{pid}/photos/{photo_id}", status_code=204)
 async def delete_photo(pid: uuid.UUID, photo_id: uuid.UUID, ctx: Ctx = Depends(require("persons.manage_faces")),
                        db: AsyncSession = Depends(get_db)) -> None:
@@ -584,6 +604,21 @@ async def update_unit(uid: uuid.UUID, body: UnitIn, ctx: Ctx = Depends(require("
                    residents=res.get(uid, 0), groups=grp)
 
 
+@router.delete("/units/{uid}", status_code=204)
+async def delete_unit(uid: uuid.UUID, ctx: Ctx = Depends(require("residents.manage")),
+                      db: AsyncSession = Depends(get_db)) -> None:
+    u = await db.get(Unit, uid)
+    if u is None:
+        raise HTTPException(404, "La unidad no existe.")
+    n = (await db.execute(select(func.count()).select_from(Group).where(Group.unit_id == uid))).scalar_one()
+    if n:
+        raise HTTPException(409, f"La unidad tiene {n} {'grupo' if n == 1 else 'grupos'}: elimínalos primero.")
+    details = {"code": u.code, "name": u.name}
+    await db.delete(u)
+    await db.flush()
+    await audit.record(db, ctx.actor, "residents.unit_delete", entity_type="unit", entity_id=uid, details=details)
+
+
 @router.get("/groups", response_model=list[GroupOut])
 async def list_groups(unit_id: uuid.UUID | None = None, academic_year: int | None = None,
                       ctx: Ctx = Depends(require("residents.view")), db: AsyncSession = Depends(get_db)):
@@ -630,6 +665,26 @@ async def update_group(gid: uuid.UUID, body: GroupIn, ctx: Ctx = Depends(require
     res = await _resident_counts(db, Group.id)
     return GroupOut(id=g.id, unit_id=g.unit_id, unit_name=g.unit.name, name=g.name, academic_year=g.academic_year,
                     is_active=g.is_active, residents=res.get(gid, 0))
+
+
+@router.delete("/groups/{gid}", status_code=204)
+async def delete_group(gid: uuid.UUID, ctx: Ctx = Depends(require("residents.manage")),
+                       db: AsyncSession = Depends(get_db)) -> None:
+    """Solo un grupo sin residentes asignados actualmente; su historial de asignaciones pasadas se borra
+    y la auditoría conserva la eliminación."""
+    g = await db.get(Group, gid)
+    if g is None:
+        raise HTTPException(404, "El grupo no existe.")
+    n = (await db.execute(select(func.count()).select_from(ResidentAssignment).where(
+        ResidentAssignment.group_id == gid, ResidentAssignment.valid_to.is_(None)))).scalar_one()
+    if n:
+        raise HTTPException(409, f"El grupo tiene {n} {'residente asignado' if n == 1 else 'residentes asignados'}: "
+                                 "asígnalos a otro grupo o quítales la asignación primero.")
+    past = (await db.execute(delete(ResidentAssignment).where(ResidentAssignment.group_id == gid))).rowcount
+    details = {"name": g.name, "academic_year": g.academic_year, "unit_id": str(g.unit_id), "past_assignments": past}
+    await db.delete(g)
+    await db.flush()
+    await audit.record(db, ctx.actor, "residents.group_delete", entity_type="group", entity_id=gid, details=details)
 
 
 @router.put("/persons/{pid}/assignment", response_model=PersonOut)

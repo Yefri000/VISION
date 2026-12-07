@@ -1,6 +1,7 @@
 import asyncio
 import logging
 
+import vision.db.models  # noqa: F401  (registra todas las tablas)
 from vision.maintenance.runner import run_forever
 
 

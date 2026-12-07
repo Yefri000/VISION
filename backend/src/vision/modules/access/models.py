@@ -62,7 +62,10 @@ class AccessPoint(Base, UUIDPk, Timestamps):
 
 class Camera(Base, UUIDPk, Timestamps):
     __tablename__ = "cameras"
-    __table_args__ = (CheckConstraint("processing_fps between 1 and 30", name="fps_range"),)
+    __table_args__ = (
+        CheckConstraint("processing_fps between 1 and 30", name="fps_range"),
+        CheckConstraint("trigger_mode in ('line', 'detection')", name="trigger_mode"),
+    )
     name: Mapped[str] = mapped_column(String(120))
     access_point_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("access_points.id", ondelete="RESTRICT"), index=True)
     kind: Mapped[CameraKind] = mapped_column(pg_enum(CameraKind, "camera_kind"))
@@ -71,6 +74,8 @@ class Camera(Base, UUIDPk, Timestamps):
     # {"a": [x, y], "b": [x, y], "entry": "left"|"right"} en coordenadas normalizadas 0..1
     crossing_line: Mapped[dict] = mapped_column(JSONB)
     processing_fps: Mapped[int] = mapped_column(SmallInteger, default=8)
+    # "line": movimiento al cruzar la línea virtual; "detection": al reconocer el rostro (cámara de escritorio)
+    trigger_mode: Mapped[str] = mapped_column(String(16), default="line", server_default="line")
     is_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     status: Mapped[CameraStatus] = mapped_column(pg_enum(CameraStatus, "camera_status"), default=CameraStatus.unknown)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

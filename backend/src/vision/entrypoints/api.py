@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import vision.db.models  # noqa: F401  (registra todas las tablas)
 from vision.auth.router import router as auth_router
 from vision.core.config import get_settings
 from vision.db.session import dispose_engine, get_db

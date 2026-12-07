@@ -28,6 +28,7 @@ PERMISSIONS: list[P] = [
     P("persons.edit", "Editar personas"),
     P("persons.deactivate", "Desactivar, suspender y reactivar personas"),
     P("persons.manage_faces", "Gestionar fotografías y referencias faciales", True),
+    P("persons.delete", "Eliminar personas de forma definitiva", True),
     P("residents.view", "Ver unidades, grupos y asignaciones"),
     P("residents.manage", "Gestionar unidades, grupos y asignaciones"),
     P("movements.view", "Ver movimientos"),

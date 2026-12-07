@@ -27,3 +27,7 @@ data/
 backend/models/*.onnx
 .test-data/
 certs/
+backend/logs/
+
+# Presentaciones ajenas al proyecto
+*.pptx

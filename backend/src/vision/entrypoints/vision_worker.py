@@ -1,6 +1,7 @@
 import asyncio
 import logging
 
+import vision.db.models  # noqa: F401  (registra todas las tablas; sin esto las FK a users fallan)
 from vision.vision_engine.worker import VisionService
 
 
